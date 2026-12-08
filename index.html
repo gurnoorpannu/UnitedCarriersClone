@@ -58,18 +58,16 @@ body.loading{overflow:hidden}
 
 /* ---------- reliability road: svg on desktop, ends in a left bend + parking bay ---------- */
 .rely{position:relative;isolation:isolate}
-.relyRoad{position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+.relyRoad{position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1;pointer-events:none;overflow:visible}
 @media (min-width:861px){.rely .road{background:none}.rely .road::before,.rely .road::after,.rely .road .rig{display:none}}
 @media (max-width:860px){.relyRoad{display:none}}
 
 /* ---------- top-down route into the reliability road ---------- */
 #story .routeLayer{position:absolute;inset:0;opacity:0;pointer-events:none}
 #story .routeLayer svg{display:block;width:100%;height:100%}
-/* stacker + container as 3D faces so the side view can turn 90deg into the front view */
-#story .turnwrap{position:absolute;inset:0;pointer-events:none;visibility:hidden;overflow:hidden}
-#story .turn{position:absolute;width:0;height:0;transform-style:preserve-3d;transform-origin:0 0}
-#story .tface{position:absolute;left:0;top:0;transform-origin:0 0;backface-visibility:hidden}
-#story .tface svg{display:block;width:100%;height:100%}
+/* side view -> front view: two flat snapshots swung around a vertical axis, like the camera orbiting the stacker */
+#story .turnwrap{position:absolute;inset:0;pointer-events:none;perspective:2200px}
+#story .turnwrap svg{visibility:hidden}
 /* truck as a 2-face 3D box (side + roof) so the camera can tilt from side view to top view */
 #story .t3wrap{position:absolute;inset:0;perspective:2500px;pointer-events:none;visibility:hidden}
 #story .t3{position:absolute;transform-style:preserve-3d}
@@ -351,7 +349,7 @@ footer{background:var(--black);color:#aaa;padding:10vh var(--pad) 30px}
         <rect x="-490" y="220" width="980" height="10" fill="#bdbdbd"/>
       </g>
     </svg>
-    <div class="turnwrap" id="turnwrap" aria-hidden="true"><div class="turn" id="turn"></div></div>
+    <div class="turnwrap" id="turnwrap" aria-hidden="true"><svg class="scene" id="tA" viewBox="0 0 1600 700" preserveAspectRatio="xMidYMax meet"></svg><svg class="scene" id="tB" viewBox="0 0 1600 700" preserveAspectRatio="xMidYMax meet"></svg></div>
     <div class="ground">
       <div class="svc-head">
     <h2>One network.<br><span class="muted">Every mode.</span></h2>
@@ -552,7 +550,7 @@ function buildRoute(){
   RW=Math.min(r.width,W*.3);
   const cx=r.left+r.width/2,R=Math.min(H*.32,cx*.55),lane=RW*.18,y0=H*.3,by=y0+R+H*.2;
   const m0=L/(1.27*RW),xc=Math.max(cx-R-.8*RW,.7*RW); // zoom where the map truck matches the 3D truck; truck parks before the bend
-  G={H,L,d,sh,cxT,ycT,B:RW*m0,m0,sH:xc+W+.635*RW,T0x:cxT-m0*xc,T0y:ycT-m0*y0};
+  G={H,L,d,sh,cxT,ycT,cx,B:RW*m0,m0,sH:xc+W+.635*RW,Rs:.25*(story.offsetHeight-H)};
 
   // 3D box faces: side = clone of the svg truck, roof = top-down drawing in the same proportions as the map truck
   Object.assign(t3.style,{left:left+'px',top:top+'px',width:L+'px',height:sh+'px'});
@@ -567,7 +565,7 @@ function buildRoute(){
     <rect width="1050" height="240" fill="url(#ribsT)" stroke="#aaa" stroke-width="4"/><rect x="1050" width="220" height="240" rx="22" fill="#1d1d1d"/><rect x="1190" y="20" width="50" height="200" rx="10" fill="#9ec5ff" opacity=".7"/></svg>`;
 
   // centre line (o=0) or a lane line offset o toward the inside of the bend
-  const path=o=>`M${-W} ${y0+o}H${cx-R}A${R-o} ${R-o} 0 0 1 ${cx-o} ${y0+R}V${H+RW*1.35}`;
+  const path=o=>`M${-W} ${y0+o}H${cx-R}A${R-o} ${R-o} 0 0 1 ${cx-o} ${y0+R}V${y0+R+3*H}`;
   const dash=`stroke="#555" stroke-width="4" stroke-dasharray="40 70" fill="none"`;
   rSvg.setAttribute('viewBox',`0 0 ${W} ${H}`);
   rSvg.innerHTML=`<defs><pattern id="ribs" width="8" height="10" patternUnits="userSpaceOnUse"><rect width="8" height="10" fill="#d9d9d9"/><rect width="2" height="10" fill="#b0b0b0"/></pattern></defs>
@@ -591,71 +589,72 @@ function drawRoute(R){
   else ground.style.top=ground.style.height=ground.style.bottom='';
   ground.style.opacity=1-seg(R,.3,.34);
   rLayer.style.opacity=seg(R,.26,.3);
-  // c) camera zooms out to map scale (lands exactly on the reliability road), truck follows the bend
-  const z=ease(seg(R,.3,.55));
-  $('cam').setAttribute('transform',`translate(${lerp(G.T0x,0,z)},${lerp(G.T0y,0,z)}) scale(${lerp(G.m0,1,z)})`);
-  ['rCab','rTrailer'].forEach(id=>$(id).setAttribute('visibility',R>=.3?'visible':'hidden'));
-  placeTruck(rPath,lerp(G.sH,rLen,ease(seg(R,.36,1))),'rCab','rTrailer');
+  // c) camera zooms out to map scale and follows the truck (kept mid-screen, on the reliability road's x)
+  //    truck eases in, then moves 1:1 with the scroll so it hands over to the reliability road at the same speed
+  const z=ease(seg(R,.3,.55)),Z=lerp(G.m0,1,z),q=Math.max(0,(R-.36)*G.Rs),Q=G.H*.5,s=G.sH+(q<Q?q*q/(2*Q):q-Q/2);
+  const c=rPath.getPointAtLength(s-.635*RW);
+  $('cam').setAttribute('transform',`translate(${lerp(G.cxT,G.cx,z)-Z*c.x},${lerp(G.ycT,G.H*.5,z)-Z*c.y}) scale(${Z})`);
+  ['rCab','rTrailer'].forEach(id=>$(id).setAttribute('visibility',R>=.3&&R<1?'visible':'hidden'));
+  placeTruck(rPath,s,'rCab','rTrailer');
 }
 
 // ---------- reliability road: continues from the route, bends left at the bottom, truck parks in a bay ----------
-const relyEl=document.querySelector('.rely'),relySvg=$('relyRoad');let pPath,pEnd;
+const relyEl=document.querySelector('.rely'),relySvg=$('relyRoad');let pPath=null,pEnd;
 function buildRely(){
-  const W=document.documentElement.clientWidth,H=innerHeight,road=document.querySelector('.road').getBoundingClientRect(),sec=relyEl.getBoundingClientRect();
-  const Hs=relyEl.offsetHeight,cx=road.left+road.width/2-sec.left,R=Math.min(H*.22,cx*.45),legY=Hs-H*.22,yTurn=legY-R,lane=RW*.18;
+  const W=document.documentElement.clientWidth,H=innerHeight;
+  relyEl.style.paddingBottom='';relySvg.innerHTML='';pPath=null;
+  if(W<=860)return; // phones keep the css road + sticky truck
+  relyEl.style.paddingBottom='0px';
+  const road=document.querySelector('.road').getBoundingClientRect(),sec=relyEl.getBoundingClientRect();
+  const cx=road.left+road.width/2-sec.left,R=Math.min(H*.22,cx*.45),legY=relyEl.offsetHeight+H*.25,yTurn=legY-R,lane=RW*.18;
   const xEnd=24+RW*.5,xFront=24+RW*.35,bayEnd=xFront+RW*1.27+24;
-  // starts 2 road-widths above the section (clipped) so the truck can enter from the top edge
-  const path=(o,x)=>`M${cx-o} ${-2*RW}V${yTurn}A${R-o} ${R-o} 0 0 1 ${cx-R} ${legY-o}H${x}`;
+  // starts a full screen above the section; the road is clipped to the section, the truck is not (it takes over mid-screen from the route truck)
+  const path=(o,x)=>`M${cx-o} ${-H}V${yTurn}A${R-o} ${R-o} 0 0 1 ${cx-R} ${legY-o}H${x}`;
   const dash=`stroke="#555" stroke-width="4" stroke-dasharray="40 70" fill="none"`;
-  relySvg.setAttribute('viewBox',`0 0 ${W} ${Hs}`);
-  relySvg.innerHTML=`<path id="pp" d="${path(0,xEnd)}" stroke="#0d0d0d" stroke-width="${RW}" stroke-linecap="round" fill="none"/>
+  relySvg.innerHTML=`<defs><clipPath id="relyClip"><rect width="${W}" height="100000"/></clipPath></defs>
+   <g clip-path="url(#relyClip)"><g id="relyRoadG">
+    <path id="pp" d="${path(0,xEnd)}" stroke="#0d0d0d" stroke-width="${RW}" stroke-linecap="round" fill="none"/>
     <path d="${path(lane,bayEnd+30)}" ${dash}/><path d="${path(-lane,bayEnd+30)}" ${dash}/>
     <path d="M${bayEnd} ${legY-RW*.2}H${xFront-10}V${legY+RW*.2}H${bayEnd}" stroke="#fff" stroke-width="4" fill="none"/>
     <text x="${xFront}" y="${legY+RW*.4}" fill="#777" font-family="JetBrains Mono,monospace" font-size="12" letter-spacing="2">PARKED / DELIVERED</text>
-    ${truckMarkup('pCab','pTrailer')}`;
+   </g></g>
+   <g id="relyTruckG">${truckMarkup('pCab','pTrailer')}</g>`;
   pPath=$('pp');pEnd=pPath.getTotalLength()-(xFront-xEnd); // path length where the cab front sits at the stop line
+  // room below the text for the bend + bay, plus the scroll distance the road is held still while the truck turns and parks
+  relyEl.style.paddingBottom=H*.25+RW/2+60+(pEnd-H-legY)+'px';
+  relySvg.setAttribute('viewBox',`0 0 ${W} ${relyEl.offsetHeight}`);
 }
 function drawRely(){
-  // sticky-like: front starts where the route truck left the screen (1.35 road-widths below the top), rides up, holds at 55% of the screen
-  const front=Math.max(RW*1.35,innerHeight*.55-relyEl.getBoundingClientRect().top);
-  placeTruck(pPath,Math.min(front+2*RW,pEnd),'pCab','pTrailer');
+  if(!pPath)return;
+  // u = where the cab front must be (section y) for the truck's middle to sit mid-screen
+  const H=innerHeight,u=.5*H+.635*RW-relyEl.getBoundingClientRect().top,sRaw=u+H,s0=1.27*RW+1,s=clamp(sRaw,s0,pEnd);
+  // straight leg: the scroll carries the truck down the road; bend + bay: the road is held still (shift) while the truck drives on
+  const shift=sRaw<=s0?0:Math.min(u,pEnd-H)-pPath.getPointAtLength(s).y;
+  $('relyRoadG').setAttribute('transform',`translate(0,${shift})`);$('relyTruckG').setAttribute('transform',`translate(0,${shift})`);
+  const on=story.getBoundingClientRect().bottom<=innerHeight+.5; // route truck hands over once the story has scrolled out
+  ['pCab','pTrailer'].forEach(id=>$(id).setAttribute('visibility',on?'visible':'hidden'));
+  placeTruck(pPath,s,'pCab','pTrailer');
 }
 buildRoute();buildRely();
 const rebuild=()=>{buildRoute();buildRely();turnBuilt=false;lastP=-1};
 addEventListener('resize',rebuild);addEventListener('load',rebuild);document.fonts.ready.then(rebuild);
 
-// ---------- 3D turn: side view -> front view ----------
-// scene units: container centre (1030,252) is the pivot; container 210 wide x 980 long, stacker 300 wide.
-// faces facing the camera (+Z) are the side view, faces facing +X are the front view; rotateY(-90deg) swaps them.
-const turnWrap=$('turnwrap'),turn=$('turn');let turnBuilt=false;
-const sceneK=()=>{const W=document.documentElement.clientWidth,H=innerHeight,k=Math.min(W/1600,H*.82/700);return{k,ox:(W-1600*k)/2,oy:H*.86-700*k}};
-const clean=el=>el.outerHTML.replace(/ (id|visibility)="[^"]*"/g,'').replace(/ opacity="[^"]*"/,'');
-function buildTurn(){
-  const{k}=sceneK(),P=[1030,252];
-  // [viewBox x,y,w,h], svg content, plane: 'z' (faces camera at depth d) or 'x' (faces +X at x=d)
-  const faces=[
-    [[400,60,680,640],clean($('veh')),'z',150],
-    [[920,89,220,278],clean($('sSpread'))+clean($('cWhite')),'z',490],
-    [[400,137,300,563],clean($('front')),'x',940],
-    [[-490,-74,980,304],`<rect x="-30" y="-74" width="60" height="46" fill="#2a2a2a"/><rect x="-490" y="-28" width="980" height="28" fill="#3a3a3a"/>
-      <rect x="-490" y="-28" width="26" height="28" fill="url(#haz)"/><rect x="464" y="-28" width="26" height="28" fill="url(#haz)"/>
-      <rect x="-490" width="980" height="230" fill="url(#corr)"/><rect x="-490" width="980" height="10" fill="#cfcfcf"/><rect x="-490" y="220" width="980" height="10" fill="#bdbdbd"/>`,'x',1135,63]
-  ];
-  turn.innerHTML=faces.map(([[x,y,w,h],svg,plane,d,top])=>{
-    const t=plane==='z'?`translate3d(${(x-P[0])*k}px,${(y-P[1])*k}px,${d*k}px)`
-                       :`translate3d(${(d-P[0])*k}px,${((top??y)-P[1])*k}px,${w/2*k}px) rotateY(90deg)`;
-    return `<div class="tface" style="width:${w*k}px;height:${h*k}px;transform:${t}"><svg viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="none">${svg}</svg></div>`}).join('');
-  turnBuilt=true;
-}
+// ---------- turn: side view -> front view ----------
+// both views are snapshotted into their own svgs and swung like the camera orbiting 90deg round the stacker:
+// the side view turns edge-on (sliding its pivot from x=770 to 550), then the front view turns in around its centre x=550
+const tA=$('tA'),tB=$('tB'),turnWrap=$('turnwrap'),scn=story.querySelector('svg.scene');let turnBuilt=false;
+const clean=id=>$(id).outerHTML.replace(/^<[^>]*>/,t=>t.replace(/ (opacity|visibility)="[^"]*"/g,'')).replace(/ id="[^"]*"/g,'');
 function drawTurn(on,f){
-  turnWrap.style.visibility=on?'visible':'hidden';
+  const first=f<.5;
+  tA.style.visibility=on&&first?'visible':'hidden';tB.style.visibility=on&&!first?'visible':'hidden';
   if(!on)return;
-  if(!turnBuilt)buildTurn();
-  const{k,ox,oy}=sceneK(),x=ox+lerp(1030,550,f)*k,y=oy+252*k;
-  Object.assign(turn.style,{left:x+'px',top:y+'px',transform:`rotateY(${-90*f}deg)`});
-  // near-flat at both ends (so the swap with the flat svg is seamless), real depth mid-turn
-  turnWrap.style.perspective=3000/Math.max(Math.sin(Math.PI*f),.03)+'px';
-  turnWrap.style.perspectiveOrigin=`${x}px ${y}px`;
+  if(!turnBuilt){tA.innerHTML=['cBlue','cOrange','veh','cWhite','sSpread'].map(clean).join('');tB.innerHTML=['front','fSpreadWrap','longbox'].map(clean).join('');turnBuilt=true}
+  const b=scn.getBoundingClientRect(),k=Math.min(b.width/1600,b.height/700),ox=(b.width-1600*k)/2,y=b.height-350*k;
+  const xA=ox+770*k,xB=ox+550*k,g=Math.min(1,f*2),h=Math.max(0,f*2-1);
+  tA.style.transformOrigin=tB.style.transformOrigin=`${first?xA:xB}px ${y}px`;
+  tA.style.transform=`translateX(${(xB-xA)*g}px) rotateY(${-90*g}deg)`;
+  tB.style.transform=`rotateY(${90*(1-h)}deg)`;
+  turnWrap.style.perspectiveOrigin=`${lerp(xA,xB,g)}px ${b.top-stage.getBoundingClientRect().top+y}px`;
 }
 
 function drawStory(P){
@@ -675,9 +674,7 @@ function drawStory(P){
   spin($('veh'),vx);
   // 4. cut to front view
   const cut=ease(seg(p,.36,.44)),done=cut>=1;
-  ['veh','cWhite','sSpread'].forEach(id=>$(id).setAttribute('visibility',cut>0?'hidden':'visible'));
-  $('cBlue').setAttribute('opacity',1-cut);$('cOrange').setAttribute('opacity',1-cut);
-  drawTurn(cut>0&&!done,cut);
+  ['veh','cWhite','sSpread','cBlue','cOrange'].forEach(id=>$(id).setAttribute('visibility',cut>0?'hidden':'visible'));
   // stacker body fades as the truck arrives; spreader stays on the box until it's set down
   $('front').setAttribute('opacity',done?1-seg(p,.46,.54):0);
   $('fSpreadWrap').setAttribute('opacity',done?1-seg(p,.62,.68):0);
@@ -690,6 +687,7 @@ function drawStory(P){
   $('longbox').setAttribute('transform',`translate(${p>.62?bx:550},${top})`);
   $('fSpread').setAttribute('transform',`translate(-250,${top-28})`);
   $('col').setAttribute('y',top);$('col').setAttribute('height',Math.max(0,560-top));
+  drawTurn(cut>0&&!done,cut); // after the front-view parts are positioned: the first call snapshots them
   $('word').setAttribute('x',lerp(1700,-2400,seg(P,.28,.75)));$('word').setAttribute('opacity',seg(p,.6,.66)*(1-seg(R,0,.1)));
   $('step').textContent=steps[R>0?5:P>.45?4:p<.24?0:p<.44?1:p<.66?2:3];
   // 8. ground rises (scene shrinks so the truck rides its top edge), services header, then cards scroll sideways
